@@ -462,6 +462,7 @@
         <button class="m-person-btn health" id="pbHealth" onclick="showHealth()">🩺 Картина</button>
         <button class="m-person-btn" id="pbAnalysis" onclick="showAnalysis()" style="background:rgba(255,255,255,0.92); color:#6C3483;">🧠 AwsQ Анализ</button>
         <button class="m-person-btn" id="pbRec" onclick="showRecTests()" style="background:rgba(255,255,255,0.92); color:#117A65;">🧪 Преп. Изсл.</button>
+        <button class="m-person-btn" id="pbMedRec" onclick="showMedRec()" style="background:rgba(255,255,255,0.92); color:#1F618D;">💊 Преп. Лек.</button>
     </div>
 
     <!-- НАЧАЛНО МЕНЮ -->
@@ -560,6 +561,14 @@
             </div>
         </div>
         <div id="recContent" style="background:#fff; border-radius:8px; padding:10px; box-shadow:0 2px 6px rgba(0,0,0,0.1); font-size:13px; overflow-x:auto;"></div>
+    </div>
+
+    <!-- МОДУЛ ПРЕПОРЪКИ ЗА ЛЕКАРСТВА (01.01.2027) -->
+    <div id="medRecModule" style="display:none;">
+        <div class="filters" style="background:#fff;">
+            <h2 id="medRecTitle" style="color:#1F618D; font-size:16px; margin:0;">💊 Препоръки за лекарства</h2>
+        </div>
+        <div id="medRecContent" style="font-size:14px;"></div>
     </div>
 
     <!-- МОДУЛ СПИСЪК ЗА ЗАКУПУВАНЕ -->
@@ -727,7 +736,7 @@
         };
 
         function hideAllScreens() {
-            ['homeMenu','preglediMenu','izsledvaniaMenu','medsModule','labModule','shoppingModule','visitsModule','imagingModule','healthModule','recModule'].forEach(function(id){
+            ['homeMenu','preglediMenu','izsledvaniaMenu','medsModule','labModule','shoppingModule','visitsModule','imagingModule','healthModule','recModule','medRecModule'].forEach(function(id){
                 var el=document.getElementById(id); if(el) el.style.display='none';
             });
             var hmX=document.getElementById('homeMenu'); if(hmX) hmX.classList.remove('m-tiles');
@@ -753,6 +762,7 @@
             else if(scr.fn==='openImaging'){ state.imagingCategory=scr.arg; document.getElementById('imagingModule').style.display='block'; var el2=document.getElementById('imagingTitle'); if(el2) el2.textContent='🔬 '+scr.arg; var is=document.getElementById('imagingSearch'); if(is) is.value=''; renderImaging(); }
             else if(scr.fn==='showHealth'){ document.getElementById('healthModule').style.display='block'; renderHealth(); }
             else if(scr.fn==='showRecTests'){ document.getElementById('recModule').style.display='block'; renderRecTests(); }
+            else if(scr.fn==='showMedRec'){ document.getElementById('medRecModule').style.display='block'; renderMedRecs(); }
             state.currentScreen=scr; updateNavButtons();
         }
         function navGo(fn,arg){ if(state.currentScreen) state.navStack.push(state.currentScreen); _render({fn:fn,arg:arg}); }
@@ -795,6 +805,45 @@
         function showHealth(){ state.healthView='status'; navGo('showHealth'); }
         function showAnalysis(){ state.healthView='analysis'; navGo('showHealth'); }
         function showRecTests(){ navGo('showRecTests'); }
+        function showMedRec() { navGo('showMedRec'); }
+        // === ПРЕПОРЪКИ ЗА ЛЕКАРСТВА (01.01.2027) — само четене ===
+        function medRecMdToHtml(md){
+            var esc=function(x){ return x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
+            var inl=function(x){
+                x=esc(x);
+                x=x.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener" style="color:#1F618D;">$1</a>');
+                x=x.replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
+                return x;
+            };
+            var lines=(md||'').split('\n'), html='', inList=false;
+            for(var i=0;i<lines.length;i++){
+                var ln=lines[i];
+                if(/^##\s+/.test(ln)){ if(inList){html+='</ul>';inList=false;} html+='<h4 style="margin:12px 0 4px; color:#1F618D;">'+esc(ln.replace(/^##\s+/,''))+'</h4>'; continue; }
+                if(/^\s*-\s+/.test(ln)){ if(!inList){html+='<ul style="margin:4px 0 4px 18px; padding:0;">';inList=true;} html+='<li style="margin:3px 0;">'+inl(ln.replace(/^\s*-\s+/,''))+'</li>'; continue; }
+                if(ln.trim()===''){ if(inList){html+='</ul>';inList=false;} continue; }
+                if(inList){html+='</ul>';inList=false;}
+                html+='<p style="margin:6px 0;">'+inl(ln)+'</p>';
+            }
+            if(inList) html+='</ul>';
+            return html;
+        }
+        function renderMedRecs(){
+            var pid=personIdByName(state.person);
+            document.getElementById('medRecTitle').textContent='💊 Препоръки за лекарства — '+state.person;
+            var rows=(state.medRecs||[]).filter(function(r){return String(r.person_id)===String(pid);});
+            rows.sort(function(a,b){ return String(b.rec_date||'').localeCompare(String(a.rec_date||'')) || String(b.created_at||'').localeCompare(String(a.created_at||'')); });
+            var cont=document.getElementById('medRecContent');
+            if(!rows.length){ cont.innerHTML='<div style="background:#fff; border-radius:8px; padding:14px; color:#666;">Няма препоръки за лекарства за '+state.person+'.</div>'; return; }
+            var fmt=function(d){ if(!d) return ''; var p=String(d).slice(0,10).split('-'); return p.length===3? p[2]+'.'+p[1]+'.'+p[0] : d; };
+            var esc=function(x){ return String(x||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
+            cont.innerHTML=rows.map(function(r){
+                return '<div style="background:#fff; border-radius:8px; padding:12px; margin-bottom:12px; word-wrap:break-word; box-shadow:0 2px 6px rgba(0,0,0,0.1); border-left:4px solid #1F618D;">'
+                    +'<div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap;"><h3 style="margin:0; color:#1F618D; font-size:15px;">'+esc(r.title)+'</h3><span style="color:#777; font-size:12px;">'+fmt(r.rec_date)+'</span></div>'
+                    +medRecMdToHtml(r.content_md)
+                    +(r.source? '<div style="margin-top:8px; color:#888; font-size:11px;">Източник: '+esc(r.source)+'</div>' : '')
+                    +'</div>';
+            }).join('');
+        }
         function renderHealth(){
             var pid=personIdByName(state.person);
             var rows=(state.healthOverview||[]).filter(function(r){ return String(r.person_id)===String(pid) && r.is_current; });
@@ -1232,6 +1281,7 @@
             if(document.getElementById('medsModule').style.display!=='none' && typeof renderUI==='function') renderUI();
             if(document.getElementById('healthModule')&&document.getElementById('healthModule').style.display!=='none' && typeof renderHealth==='function') renderHealth();
             if(document.getElementById('recModule')&&document.getElementById('recModule').style.display!=='none') renderRecTests();
+            if(document.getElementById('medRecModule')&&document.getElementById('medRecModule').style.display!=='none') renderMedRecs();
         }
 
         async function addShoppingItem() {
@@ -2183,7 +2233,7 @@
         async function refreshData() {
             const h = { 'apikey': CONFIG.KEY, 'Authorization': 'Bearer ' + CONFIG.KEY };
             try {
-                const [medsRes, purchRes, pharmRes, docRes, mcRes, catRes, manRes, persRes, medPersRes, docsRes, medDocsRes, labCatRes, labParRes, labTestRes, labResRes, labRangeRes, shopRes, specRes, interRes, healthRes, visitsRes, vdiagRes, vmeasRes, vtherRes, imgRes, imgmeasRes, imgTypesRes, recRes] = await Promise.all([
+                const [medsRes, purchRes, pharmRes, docRes, mcRes, catRes, manRes, persRes, medPersRes, docsRes, medDocsRes, labCatRes, labParRes, labTestRes, labResRes, labRangeRes, shopRes, specRes, interRes, healthRes, visitsRes, vdiagRes, vmeasRes, vtherRes, imgRes, imgmeasRes, imgTypesRes, recRes, medRecRes] = await Promise.all([
                     fetch(CONFIG.URL + '/rest/v1/medications?select=*', { headers: h }),
                     fetch(CONFIG.URL + '/rest/v1/purchases?select=*', { headers: h }),
                     fetch(CONFIG.URL + '/rest/v1/pharmacies?select=*', { headers: h }),
@@ -2211,7 +2261,8 @@
                     fetch(CONFIG.URL + '/rest/v1/imaging_studies?select=*', { headers: h }),
                     fetch(CONFIG.URL + '/rest/v1/imaging_measurements?select=*', { headers: h }),
                     fetch(CONFIG.URL + '/rest/v1/imaging_types?select=*', { headers: h }),
-                    fetch(CONFIG.URL + '/rest/v1/recommended_tests?select=*', { headers: h })
+                    fetch(CONFIG.URL + '/rest/v1/recommended_tests?select=*', { headers: h }),
+                    fetch(CONFIG.URL + '/rest/v1/medication_recommendations?select=*', { headers: h })
                 ]);
 
                 state.meds = medsRes.ok ? await medsRes.json() : [];
@@ -2236,6 +2287,7 @@
                 state.medicationInteractions = interRes && interRes.ok ? await interRes.json() : [];
                 state.healthOverview = healthRes && healthRes.ok ? await healthRes.json() : [];
                 state.recTests = (recRes && recRes.ok) ? await recRes.json() : [];
+                state.medRecs = (medRecRes && medRecRes.ok) ? await medRecRes.json() : [];
                 state.visits = visitsRes && visitsRes.ok ? await visitsRes.json() : [];
                 state.visitDiagnoses = vdiagRes && vdiagRes.ok ? await vdiagRes.json() : [];
                 state.visitMeasurements = vmeasRes && vmeasRes.ok ? await vmeasRes.json() : [];
