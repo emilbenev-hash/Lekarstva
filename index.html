@@ -779,6 +779,7 @@
         function showHealth(){ navGo('showHealth'); }
         // временни заглушки (Етап 1) — заменят се в следващи етапи
         function healthMdToHtml(md){
+            md = drPrefixText(md);
             var esc=function(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');};
             var lines=(md||'').split('\n'), html='', inList=false;
             function inline(s){ s=esc(s); s=s.replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>'); s=s.replace(/(^|\s)_([^_]+)_/g,'$1<i>$2</i>'); return s; }
@@ -809,7 +810,47 @@
         function showRecTests(){ navGo('showRecTests'); }
         function showMedRec() { navGo('showMedRec'); }
         // === ПРЕПОРЪКИ ЗА ЛЕКАРСТВА (01.01.2027) — само четене ===
+        // === „д-р“ САМО ПРИ ПОКАЗВАНЕ (01.01.2027) — в базата „д-р“ НЕ се пише ===
+        function drName(n){ n=String(n==null?'':n).trim(); if(!n) return ''; return /^(д-р|проф\.|доц\.)\s*/i.test(n) ? n : 'д-р '+n; }
+        var __drCache={key:null,re:null,first:{}};
+        function __drBuild(){
+            var docs=(typeof state!=='undefined' && state && state.doctors)||[];
+            var pers=(typeof state!=='undefined' && state && state.persons)||[];
+            var key=docs.length+'|'+docs.map(function(d){return d&&d.name;}).join('|')+'#'+pers.map(function(p){return p&&p.name;}).join('|');
+            if(__drCache.key===key) return __drCache;
+            var toks={}, first={'Лиляна':1,'Лили':1,'Емил':1};
+            pers.forEach(function(p){ String((p&&p.name)||'').split(/\s+/).forEach(function(w){ if(w) first[w]=1; }); });
+            docs.forEach(function(d){
+                var n=String((d&&d.name)||'').replace(/^(д-р|проф\.|доц\.)\s*/i,'').trim();
+                if(!n) return;
+                var parts=n.split(/\s+/), last=parts[parts.length-1];
+                if(parts.length>1){ toks[n]=1; parts.slice(0,-1).forEach(function(w){ first[w]=1; }); }
+                if(/^[А-ЯЁ][а-яё\-]{3,}$/.test(last)) toks[last]=1;
+            });
+            var list=Object.keys(toks).sort(function(a,b){return b.length-a.length;}).map(function(s){ return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/\s+/g,'\\s+'); });
+            var re=null;
+            if(list.length){ try{ re=new RegExp('(^|[^А-Яа-яЁёA-Za-z0-9\\-])('+list.join('|')+')(?![А-Яа-яЁёA-Za-z0-9])','g'); }catch(e){ re=null; } }
+            __drCache={key:key,re:re,first:first}; return __drCache;
+        }
+        function drPrefixText(s){
+            if(s==null) return s; s=String(s);
+            var c=__drBuild(), re=c.re; if(!re) return s;
+            try{
+                return s.split(/(https?:\/\/[^\s)\]]+|`[^`]*`|@@[A-Za-z0-9_]+@@|\[\[[^\]]*\]\])/).map(function(seg,i){
+                    if(i%2===1) return seg;
+                    re.lastIndex=0;
+                    return seg.replace(re,function(m,pre,name,off,str){
+                        var before=str.slice(0,off)+pre;
+                        if(/(д-р|проф|доц|dr)\.?\s*$/i.test(before)) return m;
+                        var pw=before.match(/([А-ЯЁ][а-яё]+)\s+$/);
+                        if(pw && c.first[pw[1]]) return m;
+                        return pre+'д-р '+name;
+                    });
+                }).join('');
+            }catch(e){ return s; }
+        }
         function medRecMdToHtml(md){
+            md = drPrefixText(md);
             var esc=function(x){ return x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
             var inl=function(x){
                 x=esc(x);
@@ -842,7 +883,7 @@
                 return '<div style="background:#fff; border-radius:8px; padding:12px; margin-bottom:12px; word-wrap:break-word; box-shadow:0 2px 6px rgba(0,0,0,0.1); border-left:4px solid #1F618D;">'
                     +'<div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap;"><h3 style="margin:0; color:#1F618D; font-size:15px;">'+esc(r.title)+'</h3><span style="color:#777; font-size:12px;">'+fmt(r.rec_date)+'</span></div>'
                     +medRecMdToHtml(r.content_md)
-                    +(r.source? '<div style="margin-top:8px; color:#888; font-size:11px;">Източник: '+esc(r.source)+'</div>' : '')
+                    +(r.source? '<div style="margin-top:8px; color:#888; font-size:11px;">Източник: '+esc(drPrefixText(r.source))+'</div>' : '')
                     +'</div>';
             }).join('');
         }
@@ -888,7 +929,7 @@
             var flat=[]; rows.forEach(function(r){ var rf=parseRefs2(r.refs); if(Array.isArray(rf)) rf.forEach(function(x){ if(x&&x.id) flat.push(x); }); });
             if(flat.length){ var seen={}; var uniq=flat.filter(function(x){ if(seen[x.id])return false; seen[x.id]=1; return true; });
                 html+='<div style="margin-top:16px; padding-top:12px; border-top:2px solid #f0d0cc;"><div style="font-weight:bold; color:#C0392B; margin-bottom:6px;">📎 Източници:</div><div style="display:flex; flex-wrap:wrap; gap:6px;">'
-                    + uniq.map(function(x){ return '<button onclick="openVisit(\''+x.id+'\')" style="background:#f3eaf8; color:#8E44AD; border:1px solid #d9c3e8; border-radius:6px; padding:4px 10px; font-size:12px; cursor:pointer;">'+(x.label||'преглед')+'</button>'; }).join('')+'</div></div>';
+                    + uniq.map(function(x){ return '<button onclick="openVisit(\''+x.id+'\')" style="background:#f3eaf8; color:#8E44AD; border:1px solid #d9c3e8; border-radius:6px; padding:4px 10px; font-size:12px; cursor:pointer;">'+drPrefixText(x.label||'преглед')+'</button>'; }).join('')+'</div></div>';
             }
             if (state.healthSpec) {
                 var hcA = rows[0] && rows[0].analysis_md && rows[0].analysis_md.trim() ? rows[0].analysis_md : '';
@@ -1114,7 +1155,7 @@
                 if (nImg) badges += '<span title="Образни изследвания: '+nImg+'" style="margin-left:6px;">🔬'+(nImg>1?('×'+nImg):'')+'</span>';
                 return '<div class="card" onclick="openVisit(\''+v.id+'\')">'
                     + '<h3>'+dt+' — '+ (mcName(v.facility_id)||'') + badges + '</h3>'
-                    + '<p><b>'+(docName(v.doctor_id)?('д-р '+docName(v.doctor_id)):'')+'</b>'+(v.visit_type?(' · '+v.visit_type):'')+'</p>'
+                    + '<p><b>'+drName(docName(v.doctor_id))+'</b>'+(v.visit_type?(' · '+v.visit_type):'')+'</p>'
                     + (mainD ? ('<p style="color:#8E44AD;">'+(mainD.icd_code?('['+mainD.icd_code+'] '):'')+(mainD.icd_text||'')+'</p>') : '')
                     + '</div>';
             }).join('');
@@ -1131,7 +1172,7 @@
             html += '<div style="background:#f6f3fa; border-radius:8px; padding:10px; margin-bottom:12px;">';
             html += '<p style="margin:0 0 4px;"><b>Дата:</b> '+dt+'</p>';
             if (v.facility_id) html += '<p style="margin:0 0 4px;"><b>Заведение:</b> '+esc(mcName(v.facility_id))+'</p>';
-            if (v.doctor_id) html += '<p style="margin:0 0 4px;"><b>Лекар:</b> д-р '+esc(docName(v.doctor_id))+'</p>';
+            if (v.doctor_id) html += '<p style="margin:0 0 4px;"><b>Лекар:</b> '+esc(drName(docName(v.doctor_id)))+'</p>';
             if (v.visit_type) html += '<p style="margin:0;"><b>Тип:</b> '+esc(v.visit_type)+'</p>';
             html += '</div>';
             // Диагнози
@@ -1141,7 +1182,7 @@
                 html += diags.map(function(d){ return '<p style="margin:0 0 4px;">'+(d.role==='основна'?'<b>':'')+(d.icd_code?('['+d.icd_code+'] '):'')+esc(d.icd_text)+(d.status?(' <span style="color:#888;">· '+esc(d.status)+'</span>'):'')+(d.role==='основна'?'</b>':'')+'</p>'; }).join('');
             }
             // Анамнеза / обективно
-            if (v.anamnesis) html += '<h3 style="color:#8E44AD; font-size:14px; margin:12px 0 6px;">Анамнеза</h3><p style="margin:0; white-space:pre-wrap;">'+esc(v.anamnesis)+'</p>';
+            if (v.anamnesis) html += '<h3 style="color:#8E44AD; font-size:14px; margin:12px 0 6px;">Анамнеза</h3><p style="margin:0; white-space:pre-wrap;">'+esc(drPrefixText(v.anamnesis))+'</p>';
             if (v.objective_status) html += '<h3 style="color:#8E44AD; font-size:14px; margin:12px 0 6px;">Обективно състояние</h3><p style="margin:0; white-space:pre-wrap;">'+esc(v.objective_status)+'</p>';
             // Измервания
             var meas = (state.visitMeasurements||[]).filter(function(m){return String(m.visit_id)===String(v.id);});
@@ -1171,12 +1212,12 @@
                     var _imd = im.document_id ? (state.documents||[]).find(function(dd){return String(dd.id)===String(im.document_id);}) : null;
                     var _imn = _imd ? (_imd.file_name||'Отвори документа') : 'Отвори документа';
                     var docBtn = im.document_id ? (' <button onclick="openVisitDoc(\''+im.document_id+'\')" style="background:#2980B9; color:#fff; border:none; border-radius:5px; padding:2px 8px; font-size:11px; cursor:pointer; margin-left:6px;">📄 '+esc(_imn)+'</button>') : '';
-                    return '<div style="background:#f3f8fc; border-radius:6px; padding:8px; margin-bottom:6px;"><div>🔬 <b>'+esc(im.conclusion||'Изследване')+'</b>'+docBtn+'</div>'+mmTxt+'</div>';
+                    return '<div style="background:#f3f8fc; border-radius:6px; padding:8px; margin-bottom:6px;"><div>🔬 <b>'+esc(drPrefixText(im.conclusion||'Изследване'))+'</b>'+docBtn+'</div>'+mmTxt+'</div>';
                 }).join('');
             }
             // Препоръки
             if (v.recommendations) html += '<h3 style="color:#8E44AD; font-size:14px; margin:12px 0 6px;">Препоръки</h3><p style="margin:0; white-space:pre-wrap;">'+esc(v.recommendations)+'</p>';
-            if (v.notes) html += '<h3 style="color:#8E44AD; font-size:14px; margin:12px 0 6px;">Бележки</h3><p style="margin:0; white-space:pre-wrap; color:#555;">'+esc(v.notes)+'</p>';
+            if (v.notes) html += '<h3 style="color:#8E44AD; font-size:14px; margin:12px 0 6px;">Бележки</h3><p style="margin:0; white-space:pre-wrap; color:#555;">'+esc(drPrefixText(v.notes))+'</p>';
             // Прикачени документи на прегледа (всички: АЛ/епикриза + образни + ЕКГ и т.н.)
             var visitDocs = (state.documents||[]).filter(function(dd){ return String(dd.visit_id)===String(v.id); });
             if (v.source_document_id && !visitDocs.some(function(dd){return String(dd.id)===String(v.source_document_id);})) {
@@ -1249,12 +1290,12 @@
             cont.innerHTML = rows.map(function(im){
                 var dt = fmtDate(im.study_date) || im.date_text || '';
                 var tn = imagingTypeName(im.imaging_type_id);
-                var concl = (im.conclusion||'').trim();
+                var concl = drPrefixText((im.conclusion||'').trim());
                 if (concl.length>160) concl = concl.slice(0,160)+'…';
                 var docBadge = im.document_id ? '<span title="Прикачен документ" style="margin-left:6px;">📄</span>' : '';
                 return '<div class="card" onclick="openStudy(\''+im.id+'\')">'
                     + '<h3>'+dt+' — '+tn+docBadge+'</h3>'
-                    + '<p style="color:#555;">'+(mcName(im.facility_id)||'')+(docName(im.doctor_id)?(' · Д-р '+docName(im.doctor_id)):'')+'</p>'
+                    + '<p style="color:#555;">'+(mcName(im.facility_id)||'')+(docName(im.doctor_id)?(' · '+drName(docName(im.doctor_id))):'')+'</p>'
                     + (concl ? ('<p style="color:#2980B9;">'+concl+'</p>') : '')
                     + '</div>';
             }).join('');
@@ -1272,10 +1313,10 @@
             html += '<p style="margin:0 0 4px;"><b>Вид:</b> '+esc(tn)+'</p>';
             html += '<p style="margin:0 0 4px;"><b>Дата:</b> '+dt+'</p>';
             if (im.facility_id) html += '<p style="margin:0 0 4px;"><b>Заведение:</b> '+esc(mcName(im.facility_id))+'</p>';
-            if (im.doctor_id) html += '<p style="margin:0;"><b>Лекар:</b> д-р '+esc(docName(im.doctor_id))+'</p>';
+            if (im.doctor_id) html += '<p style="margin:0;"><b>Лекар:</b> '+esc(drName(docName(im.doctor_id)))+'</p>';
             html += '</div>';
-            if (im.conclusion) html += '<h3 style="color:#2980B9; font-size:14px; margin:12px 0 6px;">Заключение</h3><p style="margin:0; white-space:pre-wrap;">'+esc(im.conclusion)+'</p>';
-            if (im.findings) html += '<h3 style="color:#2980B9; font-size:14px; margin:12px 0 6px;">Находка</h3><p style="margin:0; white-space:pre-wrap;">'+esc(im.findings)+'</p>';
+            if (im.conclusion) html += '<h3 style="color:#2980B9; font-size:14px; margin:12px 0 6px;">Заключение</h3><p style="margin:0; white-space:pre-wrap;">'+esc(drPrefixText(im.conclusion))+'</p>';
+            if (im.findings) html += '<h3 style="color:#2980B9; font-size:14px; margin:12px 0 6px;">Находка</h3><p style="margin:0; white-space:pre-wrap;">'+esc(drPrefixText(im.findings))+'</p>';
             var mm = (state.imagingMeasurements||[]).filter(function(x){return String(x.study_id)===String(im.id);});
             if (mm.length) {
                 html += '<h3 style="color:#2980B9; font-size:14px; margin:12px 0 6px;">Измервания</h3>';
@@ -2491,7 +2532,7 @@
                         <p>${dosageText}</p>
                         ${assignedPersons ? `<p style="color:#2C3E50; font-weight:bold;">За: ${assignedPersons}</p>` : ''}
                         ${medDatesLineHtml(m)}
-                        ${doctor ? `<p style="color:#444;">Лекар: ${doctor.name}</p>` : ''}
+                        ${doctor ? `<p style="color:#444;">Лекар: ${drName(doctor.name)}</p>` : ''}
                         ${mc ? `<p style="color:#444;">Център: ${mc.name}</p>` : ''}
                         ${docButtonsHtml}
                     </div>`;
