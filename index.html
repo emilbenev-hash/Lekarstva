@@ -627,7 +627,7 @@
     <!-- МОДУЛ ЛЕКАРСТВА -->
     <div id="medsModule" style="display:none;">
         <div class="filters">
-            <input type="text" id="search" class="search-input" placeholder="Търси лекарство..." oninput="renderUI()">
+            <div style="display:flex; gap:6px; align-items:stretch;"><input type="text" id="search" class="search-input" placeholder="Търси лекарство или баркод..." oninput="renderUI()" onkeydown="if(typeof medSearchEnter==='function'){medSearchEnter(event)}" style="flex:1; min-width:0;"><button type="button" onclick="if(typeof scanBarcodeSearch==='function'){scanBarcodeSearch()}" title="Сканирай баркод" style="flex:0 0 auto; margin-bottom:12px; padding:0 14px; border:1px solid #ccc; border-radius:6px; background:#fff; cursor:pointer; font-size:20px;">📷</button></div>
             <select id="categoryFilter" class="search-input" onchange="state.selectedCategory=this.value; renderUI()">
                 <option value="all">Всички</option>
             </select>
@@ -2351,9 +2351,16 @@
                 });
 
                 if (search !== '') {
+                    const bcQuery = search.replace(/\s/g,'');
+                    if (/^\d{8,14}$/.test(bcQuery)) {
+                        // търсене по баркод (точно или по част) — показва лекарството независимо от другите филтри
+                        const bcm = m.barcode && (typeof medBarcodeMatches === 'function' ? medBarcodeMatches(m.barcode, bcQuery) : String(m.barcode).replace(/\D/g,'').indexOf(bcQuery) !== -1);
+                        return !!bcm;
+                    }
                     const matchNameBg = m.name_bg && m.name_bg.toLowerCase().includes(search);
                     const matchNameLatin = m.name_latin && m.name_latin.toLowerCase().includes(search);
-                    if (!matchNameBg && !matchNameLatin) return false;
+                    const matchBarcode = m.barcode && String(m.barcode).toLowerCase().includes(search);
+                    if (!matchNameBg && !matchNameLatin && !matchBarcode) return false;
                 }
 
                 const matchPerson = state.selectedPerson === 'all' || personsForMed.includes(state.selectedPerson);
@@ -3969,13 +3976,14 @@ async function deleteListItem(kind, id) {
 (function(){
   "use strict";
   try {
-    window.scanBarcode = async function() {
+    window.scanBarcode = async function(onCode, onFail) {
       try {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           alert('Камерата не е достъпна в този браузър. Въведи баркода ръчно.');
+          if (typeof onFail === 'function') { try { onFail(); } catch(_){} }
           return;
         }
-        var out = document.getElementById('barcode');
+        var out = (typeof onCode === 'function') ? null : document.getElementById('barcode');
         var ov = document.getElementById('barcodeOverlay');
         if (ov) ov.remove();
         ov = document.createElement('div');
@@ -3992,11 +4000,12 @@ async function deleteListItem(kind, id) {
         try {
           stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
           video.srcObject = stream; await video.play();
-        } catch(e) { alert('Няма достъп до камерата: ' + e.message); cleanup(); return; }
+        } catch(e) { alert('Няма достъп до камерата: ' + e.message); cleanup(); if (typeof onFail === 'function') { try { onFail(); } catch(_){} } return; }
 
         async function onFound(code){
           if (!code) return;
           cleanup();
+          if (typeof onCode === 'function') { try { await onCode(code); } catch(e){ console.warn('onCode', e); } return; }
           if (out) { out.value = code; out.dispatchEvent(new Event('input', { bubbles: true })); }
           try { await handleScannedBarcode(code); } catch(e){ console.warn('handleScannedBarcode', e); }
         }
@@ -4031,6 +4040,7 @@ async function deleteListItem(kind, id) {
         } catch(e){
           alert('Неуспешно стартиране на скенера. Въведи баркода ръчно.');
           cleanup();
+          if (typeof onFail === 'function') { try { onFail(); } catch(_){} }
         }
       } catch(e){ console.warn('scanBarcode fatal', e); try{ alert('Скенерът не можа да стартира. Въведи баркода ръчно.'); }catch(_){ } }
     };
@@ -4604,6 +4614,100 @@ window.cloneMedDose = async function(){
       } catch(e){ alert('Грешка: '+(e&&e.message?e.message:e)); }
     };
   } catch(e){ console.warn('expiryPhoto init', e); }
+})();
+</script>
+
+<script>
+/* 🔎 Търсене на лекарство по баркод (2027.01.01)
+   Полето „Търси лекарство или баркод...“ + Enter (USB скенер или ръчно):
+     точно съвпадение → отваря; 1 резултат по част → отваря; 0 резултата → пита за нов запис.
+   Бутон 📷 (камера): намерено → отваря; ненамерено → пита за нов запис.
+   Само дефиниции, всичко в try/catch. */
+(function(){
+  "use strict";
+  try {
+    window.medBcDigits = function(s){ return String(s == null ? '' : s).replace(/\D/g,''); };
+    // кандидати: самият код + GTIN от GS1 DataMatrix (AI 01 + 14 цифри)
+    window.medBcCandidates = function(code){
+      var d = medBcDigits(code); var out = [];
+      if (d) out.push(d);
+      var m = String(code == null ? '' : code).match(/(?:^|\D)01(\d{14})/) || d.match(/^01(\d{14})/);
+      if (m && m[1] !== d) out.push(m[1]);
+      return out;
+    };
+    function pad14(x){ x = String(x); while (x.length < 14) x = '0' + x; return x; }
+    window.medBarcodeExact = function(medBarcode, code){
+      var mb = medBcDigits(medBarcode); if (!mb) return false;
+      return medBcCandidates(code).some(function(c){ return c === mb || pad14(c) === pad14(mb); });
+    };
+    window.medBarcodeMatches = function(medBarcode, code){
+      var mb = medBcDigits(medBarcode); if (!mb) return false;
+      if (medBarcodeExact(medBarcode, code)) return true;
+      var d = medBcDigits(code); return !!d && mb.indexOf(d) !== -1;
+    };
+    window.isBarcodeQuery = function(q){ return /^\d{8,14}$/.test(String(q || '').replace(/\s/g,'')); };
+    window.findMedsByBarcode = function(code, partial){
+      var meds = (typeof state !== 'undefined' && state.meds) ? state.meds : [];
+      var exact = meds.filter(function(m){ return medBarcodeExact(m.barcode, code); });
+      if (exact.length || !partial) return exact;
+      return meds.filter(function(m){ return medBarcodeMatches(m.barcode, code); });
+    };
+    function openMed(m){ if (typeof state !== 'undefined') state.currentId = m.id; if (typeof openPanel === 'function') openPanel(m.id); }
+    // Нов запис по баркод — същият поток като скенера в панела (openPanel(null) + баркод + autofillByEan)
+    window.askNewMedFromBarcode = async function(code){
+      try {
+        var cands = medBcCandidates(code);
+        var show = cands[cands.length - 1] || String(code || '');
+        if (!show) return;
+        if (!confirm('Няма лекарство с баркод ' + show + ' в базата. Да направя ли нов запис?')) return;
+        if (typeof openPanel === 'function') openPanel(null);
+        var bc = document.getElementById('barcode');
+        if (bc) { bc.value = show; bc.dispatchEvent(new Event('input', { bubbles: true })); }
+        if (typeof autofillByEan === 'function') { try { await autofillByEan(show); } catch(e){ console.warn('autofillByEan', e); } }
+      } catch(e){ console.warn('askNewMedFromBarcode', e); }
+    };
+    // Обща логика за намерен код (Enter или камера)
+    window.handleSearchBarcode = async function(code, allowPartial){
+      var exact = findMedsByBarcode(code, false);
+      if (exact.length) { openMed(exact[0]); return 'open'; }
+      if (allowPartial) {
+        var part = findMedsByBarcode(code, true);
+        if (part.length === 1) { openMed(part[0]); return 'open'; }
+        if (part.length > 1) return 'list';
+      }
+      await askNewMedFromBarcode(code);
+      return 'ask';
+    };
+    // Enter в полето за търсене
+    window.medSearchEnter = function(ev){
+      try {
+        if (!ev || ev.key !== 'Enter') return;
+        var inp = document.getElementById('search'); if (!inp) return;
+        var q = inp.value.replace(/\s/g,'');
+        if (!isBarcodeQuery(q)) return;
+        ev.preventDefault();
+        handleSearchBarcode(q, true);
+      } catch(e){ console.warn('medSearchEnter', e); }
+    };
+    // 📷 от лентата за търсене (само мобилна)
+    window.scanBarcodeSearch = function(){
+      var inp = document.getElementById('search');
+      function onFail(){ try { if (inp) inp.focus(); } catch(e){} }
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof scanBarcode !== 'function') {
+          alert('Камерата не е достъпна тук. Въведи баркода в полето за търсене.');
+          onFail(); return;
+        }
+        scanBarcode(async function(code){
+          try {
+            var c = medBcCandidates(code);
+            if (inp && findMedsByBarcode(code, false).length) { inp.value = c[c.length - 1] || ''; if (typeof renderUI === 'function') renderUI(); }
+            await handleSearchBarcode(code, false);
+          } catch(e){ console.warn('scanBarcodeSearch onCode', e); }
+        }, onFail);
+      } catch(e){ console.warn('scanBarcodeSearch', e); onFail(); }
+    };
+  } catch(e){ console.warn('barcode search init', e); }
 })();
 </script>
 </body>
