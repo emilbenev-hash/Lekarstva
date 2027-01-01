@@ -807,6 +807,21 @@
         function showAnalysis(){ state.healthView='analysis'; navGo('showHealth'); }
         // 01.01.2027: Картина = общо резюме + бутони; бутон на специалност отваря нейната картина
         function openHealthSpec(id){ state.healthView='status'; navGo('showHealth', String(id)); }
+        // 01.01.2027: в общото резюме разделите „Лабораторни изследвания…“ и „Препоръчвани изследвания“ са скрити под бутони (само при показване)
+        function openHealthSec(k){ state.healthView='status'; navGo('showHealth', 'sec:'+k); }
+        function hcSplitSections(md){
+            var out={main:[], lab:null, rec:null}; var cur='main';
+            String(md||'').split('\n').forEach(function(l){
+                var m=l.match(/^#{1,3}\s+(.*)$/);
+                if(m){ var t=m[1].replace(/^[^A-Za-z\u0400-\u04FF]+/,'').trim().toLowerCase();
+                    if(t.indexOf('лабораторни изследвания')===0){ cur='lab'; out.lab=[l]; return; }
+                    if(t.indexOf('препоръчвани изследвания')===0){ cur='rec'; out.rec=[l]; return; }
+                    cur='main'; }
+                if(cur==='main') out.main.push(l); else out[cur].push(l);
+            });
+            return { main: out.main.join('\n'), lab: out.lab? out.lab.join('\n') : null, rec: out.rec? out.rec.join('\n') : null };
+        }
+        function hcSummaryFor(r, sec){ if(r.specialty_id) return r.summary_md; var sp=hcSplitSections(r.summary_md); return sec ? (sp[sec]||'') : sp.main; }
         function showRecTests(){ navGo('showRecTests'); }
         function showMedRec() { navGo('showMedRec'); }
         // === ПРЕПОРЪКИ ЗА ЛЕКАРСТВА (01.01.2027) — само четене ===
@@ -909,17 +924,22 @@
             // 01.01.2027: общ изглед = само общото резюме + бутони; изглед специалност = само нейната картина
             var hcEsc=function(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
             var hcSpecRows = rows.filter(function(r){ return !!r.specialty_id; });
-            var hcSpecView = state.healthSpec ? rows.filter(function(r){ return String(r.specialty_id)===String(state.healthSpec); }) : [];
+            var hcSec = (state.healthSpec && String(state.healthSpec).indexOf('sec:')===0) ? String(state.healthSpec).slice(4) : null;
+            var hcSecTitles = { lab:'📈 Лабораторно проследяване', rec:'📋 Препоръчвани изследвания (резюме)' };
+            var hcGenSec = { lab:false, rec:false };
+            rows.forEach(function(r){ if(!r.specialty_id){ var sp=hcSplitSections(r.summary_md); if(sp.lab) hcGenSec.lab=true; if(sp.rec) hcGenSec.rec=true; } });
+            var hcSpecView = (state.healthSpec && !hcSec) ? rows.filter(function(r){ return String(r.specialty_id)===String(state.healthSpec); }) : [];
             if (hcSpecView.length) {
                 rows = hcSpecView;
                 var hcT=document.getElementById('healthTitle'); if(hcT) hcT.textContent = '🩺 ' + (specName(rows[0].specialty_id)||'Специалност') + ' — ' + state.person;
             } else {
-                state.healthSpec = null;
+                if (!hcSec || !hcGenSec[hcSec]) { hcSec = null; state.healthSpec = null; }
+                else { var hcT2=document.getElementById('healthTitle'); if(hcT2) hcT2.textContent = hcSecTitles[hcSec] + ' — ' + state.person; }
                 rows = rows.filter(function(r){ return !r.specialty_id; });
             }
             // статус (за лекар): summary_md + бутончета-източници по диагноза
             var html = rows.map(function(r){
-                var refs=parseRefs2(r.refs); var body=healthMdToHtml(r.summary_md);
+                var refs=parseRefs2(r.refs); var body=healthMdToHtml(hcSummaryFor(r, hcSec));
                 if(refs && refs.diagnoses && refs.diagnoses.length){
                     refs.diagnoses.forEach(function(d){ body=body.replace('@@'+d.key+'@@', '<span style="color:#999; font-size:11px;">('+(d.visits?d.visits.length:0)+' прегледа)</span>'+visitChips(d.visits)); });
                     body=body.replace(/@@[a-z0-9_]+@@/gi,'');
@@ -931,7 +951,9 @@
                 html+='<div style="margin-top:16px; padding-top:12px; border-top:2px solid #f0d0cc;"><div style="font-weight:bold; color:#C0392B; margin-bottom:6px;">📎 Източници:</div><div style="display:flex; flex-wrap:wrap; gap:6px;">'
                     + uniq.map(function(x){ return '<button onclick="openVisit(\''+x.id+'\')" style="background:#f3eaf8; color:#8E44AD; border:1px solid #d9c3e8; border-radius:6px; padding:4px 10px; font-size:12px; cursor:pointer;">'+drPrefixText(x.label||'преглед')+'</button>'; }).join('')+'</div></div>';
             }
-            if (state.healthSpec) {
+            if (hcSec) {
+                // изглед на скрит раздел: само неговото съдържание
+            } else if (state.healthSpec) {
                 var hcA = rows[0] && rows[0].analysis_md && rows[0].analysis_md.trim() ? rows[0].analysis_md : '';
                 if (hcA) html += '<div style="margin-top:16px; background:#f6eefb; border:1px solid #e0cdef; border-radius:8px; padding:10px 12px;"><div style="font-weight:bold; color:#6C3483; margin-bottom:6px;">🧠 AwsQ Анализ</div>' + healthMdToHtml(hcA) + '</div>';
             } else {
@@ -939,6 +961,8 @@
                 html += '<div style="margin-top:16px; padding-top:12px; border-top:2px solid #f0d0cc;">'
                     + '<div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:8px;">'
                     + '<button onclick="showLabs()" style="'+hcBtn+' background:#e8f6f3; color:#117A65; border:1px solid #a9dfd2;">🧪 Лабораторни изследвания</button>'
+                    + (hcGenSec.lab ? '<button onclick="openHealthSec(\'lab\')" style="'+hcBtn+' background:#eaf2fb; color:#1F618D; border:1px solid #c5d9ee;">📈 Лабораторно проследяване</button>' : '')
+                    + (hcGenSec.rec ? '<button onclick="openHealthSec(\'rec\')" style="'+hcBtn+' background:#fef5e7; color:#9C640C; border:1px solid #f5d9a8;">📋 Препоръчвани изследвания (резюме)</button>' : '')
                     + hcSpecRows.map(function(r){ return '<button onclick="openHealthSpec(\''+r.specialty_id+'\')" style="'+hcBtn+' background:#fdf2f1; color:#C0392B; border:1px solid #f0d0cc;">'+hcEsc(specName(r.specialty_id)||'Специалност')+'</button>'; }).join('')
                     + '</div></div>';
             }
