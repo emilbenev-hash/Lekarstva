@@ -744,7 +744,7 @@
         function updateNavButtons() {
             var home=document.getElementById('backHomeBtn'), back=document.getElementById('backStepBtn');
             var onHome = (state.currentScreen && state.currentScreen.fn==='_home');
-            var onHealth = (state.currentScreen && state.currentScreen.fn==='showHealth');
+            var onHealth = (state.currentScreen && state.currentScreen.fn==='showHealth' && !state.currentScreen.arg);
             if(home) home.style.display = (onHome || onHealth) ? 'none':'inline-block';
             if(back) back.style.display = (!onHealth && state.navStack && state.navStack.length>0) ? 'inline-block':'none';
         }
@@ -760,7 +760,7 @@
             else if(scr.fn==='showShopping'){ document.getElementById('shoppingModule').style.display='block'; if(pb) pb.style.display='none'; renderShoppingList(); }
             else if(scr.fn==='openVisitType'){ state.visitCategory=scr.arg; document.getElementById('visitsModule').style.display='block'; var t={'АЛ':'📄 Амбулаторни листове','Епикризи':'🏥 Епикризи','Спешни':'🚑 Спешни'}; var el=document.getElementById('visitsTitle'); if(el) el.textContent=t[scr.arg]||'📋 Прегледи'; var vs=document.getElementById('visitSearch'); if(vs) vs.value=''; var vsf=document.getElementById('visitSpecFilter'); if(vsf) vsf.value=''; renderVisits(); }
             else if(scr.fn==='openImaging'){ state.imagingCategory=scr.arg; document.getElementById('imagingModule').style.display='block'; var el2=document.getElementById('imagingTitle'); if(el2) el2.textContent='🔬 '+scr.arg; var is=document.getElementById('imagingSearch'); if(is) is.value=''; renderImaging(); }
-            else if(scr.fn==='showHealth'){ document.getElementById('healthModule').style.display='block'; renderHealth(); }
+            else if(scr.fn==='showHealth'){ state.healthSpec=scr.arg||null; document.getElementById('healthModule').style.display='block'; renderHealth(); }
             else if(scr.fn==='showRecTests'){ document.getElementById('recModule').style.display='block'; renderRecTests(); }
             else if(scr.fn==='showMedRec'){ document.getElementById('medRecModule').style.display='block'; renderMedRecs(); }
             state.currentScreen=scr; updateNavButtons();
@@ -804,6 +804,8 @@
         state.healthView = 'status';
         function showHealth(){ state.healthView='status'; navGo('showHealth'); }
         function showAnalysis(){ state.healthView='analysis'; navGo('showHealth'); }
+        // 01.01.2027: Картина = общо резюме + бутони; бутон на специалност отваря нейната картина
+        function openHealthSpec(id){ state.healthView='status'; navGo('showHealth', String(id)); }
         function showRecTests(){ navGo('showRecTests'); }
         function showMedRec() { navGo('showMedRec'); }
         // === ПРЕПОРЪКИ ЗА ЛЕКАРСТВА (01.01.2027) — само четене ===
@@ -863,6 +865,17 @@
                     + any.map(function(r){ return healthMdToHtml(r.analysis_md); }).join('<hr style="border:none; border-top:1px solid #eee; margin:14px 0;">');
                 meta.textContent=''; return;
             }
+            // 01.01.2027: общ изглед = само общото резюме + бутони; изглед специалност = само нейната картина
+            var hcEsc=function(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
+            var hcSpecRows = rows.filter(function(r){ return !!r.specialty_id; });
+            var hcSpecView = state.healthSpec ? rows.filter(function(r){ return String(r.specialty_id)===String(state.healthSpec); }) : [];
+            if (hcSpecView.length) {
+                rows = hcSpecView;
+                var hcT=document.getElementById('healthTitle'); if(hcT) hcT.textContent = '🩺 ' + (specName(rows[0].specialty_id)||'Специалност') + ' — ' + state.person;
+            } else {
+                state.healthSpec = null;
+                rows = rows.filter(function(r){ return !r.specialty_id; });
+            }
             // статус (за лекар): summary_md + бутончета-източници по диагноза
             var html = rows.map(function(r){
                 var refs=parseRefs2(r.refs); var body=healthMdToHtml(r.summary_md);
@@ -876,6 +889,17 @@
             if(flat.length){ var seen={}; var uniq=flat.filter(function(x){ if(seen[x.id])return false; seen[x.id]=1; return true; });
                 html+='<div style="margin-top:16px; padding-top:12px; border-top:2px solid #f0d0cc;"><div style="font-weight:bold; color:#C0392B; margin-bottom:6px;">📎 Източници:</div><div style="display:flex; flex-wrap:wrap; gap:6px;">'
                     + uniq.map(function(x){ return '<button onclick="openVisit(\''+x.id+'\')" style="background:#f3eaf8; color:#8E44AD; border:1px solid #d9c3e8; border-radius:6px; padding:4px 10px; font-size:12px; cursor:pointer;">'+(x.label||'преглед')+'</button>'; }).join('')+'</div></div>';
+            }
+            if (state.healthSpec) {
+                var hcA = rows[0] && rows[0].analysis_md && rows[0].analysis_md.trim() ? rows[0].analysis_md : '';
+                if (hcA) html += '<div style="margin-top:16px; background:#f6eefb; border:1px solid #e0cdef; border-radius:8px; padding:10px 12px;"><div style="font-weight:bold; color:#6C3483; margin-bottom:6px;">🧠 AwsQ Анализ</div>' + healthMdToHtml(hcA) + '</div>';
+            } else {
+                var hcBtn = 'padding:12px 10px; border-radius:10px; font-weight:bold; font-size:14px; cursor:pointer; text-align:center; line-height:1.25;';
+                html += '<div style="margin-top:16px; padding-top:12px; border-top:2px solid #f0d0cc;">'
+                    + '<div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:8px;">'
+                    + '<button onclick="showLabs()" style="'+hcBtn+' background:#e8f6f3; color:#117A65; border:1px solid #a9dfd2;">🧪 Лабораторни изследвания</button>'
+                    + hcSpecRows.map(function(r){ return '<button onclick="openHealthSpec(\''+r.specialty_id+'\')" style="'+hcBtn+' background:#fdf2f1; color:#C0392B; border:1px solid #f0d0cc;">'+hcEsc(specName(r.specialty_id)||'Специалност')+'</button>'; }).join('')
+                    + '</div></div>';
             }
             cont.innerHTML=html;
             var dmax=rows.map(function(r){return r.based_on_until||'';}).sort().slice(-1)[0];
